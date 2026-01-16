@@ -1,4 +1,4 @@
-import { MarkdownView, Plugin, TFile, getAllTags, Notice, TAbstractFile, normalizePath } from 'obsidian';
+import { MarkdownView, Plugin, TFile, getAllTags, Notice, TAbstractFile, normalizePath, parseFrontMatterEntry } from 'obsidian';
 import { DEFAULT_SETTINGS, AutoNoteMoverSettings, AutoNoteMoverSettingTab } from 'settings/settings';
 import { fileMove, getTriggerIndicator, isFmDisable } from 'utils/Utils';
 
@@ -54,8 +54,11 @@ export default class AutoNoteMover extends Plugin {
 				const settingFolder = folderTagPattern[i].folder;
 				const settingTag = folderTagPattern[i].tag;
 				const settingPattern = folderTagPattern[i].pattern;
+				const settingFrontmatterKey = folderTagPattern[i].frontmatterKey;
+				const settingFrontmatterValue = folderTagPattern[i].frontmatterValue;
+
 				// Tag check
-				if (!settingPattern) {
+				if (settingTag && !settingPattern && !settingFrontmatterKey) {
 					if (!this.settings.use_regex_to_check_for_tags) {
 						if (cacheTag.find((e) => e === settingTag)) {
 							fileMove(this.app, settingFolder, fileFullName, file);
@@ -68,13 +71,31 @@ export default class AutoNoteMover extends Plugin {
 							break;
 						}
 					}
-					// Title check
-				} else if (!settingTag) {
+				// Title check
+				} else if (settingPattern && !settingTag && !settingFrontmatterKey) {
 					const regex = new RegExp(settingPattern);
 					const isMatch = regex.test(fileName);
 					if (isMatch) {
 						fileMove(this.app, settingFolder, fileFullName, file);
 						break;
+					}
+				// Frontmatter check
+				} else if (settingFrontmatterKey && !settingTag && !settingPattern) {
+					const fmValue = parseFrontMatterEntry(fileCache?.frontmatter, settingFrontmatterKey);
+					if (fmValue !== undefined && fmValue !== null) {
+						const fmValueStr = String(fmValue);
+						if (!this.settings.use_regex_to_check_for_frontmatter) {
+							if (fmValueStr === settingFrontmatterValue) {
+								fileMove(this.app, settingFolder, fileFullName, file);
+								break;
+							}
+						} else {
+							const regex = new RegExp(settingFrontmatterValue);
+							if (regex.test(fmValueStr)) {
+								fileMove(this.app, settingFolder, fileFullName, file);
+								break;
+							}
+						}
 					}
 				}
 			}

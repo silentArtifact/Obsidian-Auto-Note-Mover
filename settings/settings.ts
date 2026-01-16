@@ -9,6 +9,8 @@ export interface FolderTagPattern {
 	folder: string;
 	tag: string;
 	pattern: string;
+	frontmatterKey: string;
+	frontmatterValue: string;
 }
 
 export interface ExcludedFolder {
@@ -18,6 +20,7 @@ export interface ExcludedFolder {
 export interface AutoNoteMoverSettings {
 	trigger_auto_manual: string;
 	use_regex_to_check_for_tags: boolean;
+	use_regex_to_check_for_frontmatter: boolean;
 	statusBar_trigger_indicator: boolean;
 	folder_tag_pattern: Array<FolderTagPattern>;
 	use_regex_to_check_for_excluded_folder: boolean;
@@ -27,8 +30,9 @@ export interface AutoNoteMoverSettings {
 export const DEFAULT_SETTINGS: AutoNoteMoverSettings = {
 	trigger_auto_manual: 'Automatic',
 	use_regex_to_check_for_tags: false,
+	use_regex_to_check_for_frontmatter: false,
 	statusBar_trigger_indicator: true,
-	folder_tag_pattern: [{ folder: '', tag: '', pattern: '' }],
+	folder_tag_pattern: [{ folder: '', tag: '', pattern: '', frontmatterKey: '', frontmatterValue: '' }],
 	use_regex_to_check_for_excluded_folder: false,
 	excluded_folder: [{ folder: '' }],
 };
@@ -128,12 +132,34 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 				});
 			});
 
+		const useRegexToCheckForFrontmatter = document.createDocumentFragment();
+		useRegexToCheckForFrontmatter.append(
+			'If enabled, frontmatter values will be checked with regular expressions.',
+			descEl.createEl('br'),
+			'For example, if you want to match notes where the "type" field equals "book", you would write ',
+			descEl.createEl('strong', { text: '^book$' }),
+			descEl.createEl('br'),
+			descEl.createEl('strong', {
+				text: 'If you want to use exact matching, it is recommended to disable this setting.',
+			})
+		);
+		new Setting(this.containerEl)
+			.setName('Use regular expressions to check for frontmatter values')
+			.setDesc(useRegexToCheckForFrontmatter)
+			.addToggle((toggle) => {
+				toggle.setValue(this.plugin.settings.use_regex_to_check_for_frontmatter).onChange(async (value) => {
+					this.plugin.settings.use_regex_to_check_for_frontmatter = value;
+					await this.plugin.saveSettings();
+					this.display();
+				});
+			});
+
 		const ruleDesc = document.createDocumentFragment();
 		ruleDesc.append(
 			'1. Set the destination folder.',
 			descEl.createEl('br'),
-			'2. Set a tag or title that matches the note you want to move. ',
-			descEl.createEl('strong', { text: 'You can set either the tag or the title. ' }),
+			'2. Set a tag, title, or frontmatter property that matches the note you want to move. ',
+			descEl.createEl('strong', { text: 'You can set only one of: tag, title, or frontmatter. ' }),
 			descEl.createEl('br'),
 			'3. The rules are checked in order from the top. The notes will be moved to the folder with the ',
 			descEl.createEl('strong', { text: 'first matching rule.' }),
@@ -143,6 +169,8 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 			'at the beginning.',
 			descEl.createEl('br'),
 			'Title: Tested by JavaScript regular expressions.',
+			descEl.createEl('br'),
+			'Frontmatter: Set both the property name (key) and the value to match.',
 			descEl.createEl('br'),
 			descEl.createEl('br'),
 			'Notice:',
@@ -167,6 +195,8 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 							folder: '',
 							tag: '',
 							pattern: '',
+							frontmatterKey: '',
+							frontmatterValue: '',
 						});
 						await this.plugin.saveSettings();
 						this.display();
@@ -180,6 +210,13 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 			const checkArr = (arr: string[], val: string) => {
 				return arr.some((arrVal) => val === arrVal);
 			};
+
+			// Helper to check if another rule type is already set
+			const hasTag = () => this.plugin.settings.folder_tag_pattern[index].tag;
+			const hasPattern = () => this.plugin.settings.folder_tag_pattern[index].pattern;
+			const hasFrontmatter = () =>
+				this.plugin.settings.folder_tag_pattern[index].frontmatterKey ||
+				this.plugin.settings.folder_tag_pattern[index].frontmatterValue;
 
 			const s = new Setting(this.containerEl)
 				.addSearch((cb) => {
@@ -197,9 +234,9 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 					cb.setPlaceholder('Tag')
 						.setValue(folder_tag_pattern.tag)
 						.onChange(async (newTag) => {
-							if (this.plugin.settings.folder_tag_pattern[index].pattern) {
+							if (hasPattern() || hasFrontmatter()) {
 								this.display();
-								return new Notice(`You can set either the tag or the title.`);
+								return new Notice(`You can set only one of: tag, title, or frontmatter.`);
 							}
 							if (newTag && checkArr(settingTag, newTag)) {
 								new Notice('This tag is already used.');
@@ -218,9 +255,9 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 					cb.setPlaceholder('Title by regex')
 						.setValue(folder_tag_pattern.pattern)
 						.onChange(async (newPattern) => {
-							if (this.plugin.settings.folder_tag_pattern[index].tag) {
+							if (hasTag() || hasFrontmatter()) {
 								this.display();
-								return new Notice(`You can set either the tag or the title.`);
+								return new Notice(`You can set only one of: tag, title, or frontmatter.`);
 							}
 
 							if (newPattern && checkArr(settingPattern, newPattern)) {
@@ -232,6 +269,37 @@ export class AutoNoteMoverSettingTab extends PluginSettingTab {
 							await this.plugin.saveSettings();
 						});
 				})
+
+				.addSearch((cb) => {
+					cb.setPlaceholder('FM key')
+						.setValue(folder_tag_pattern.frontmatterKey)
+						.onChange(async (newKey) => {
+							if (hasTag() || hasPattern()) {
+								this.display();
+								return new Notice(`You can set only one of: tag, title, or frontmatter.`);
+							}
+							this.plugin.settings.folder_tag_pattern[index].frontmatterKey = newKey.trim();
+							await this.plugin.saveSettings();
+						});
+				})
+
+				.addSearch((cb) => {
+					cb.setPlaceholder('FM value')
+						.setValue(folder_tag_pattern.frontmatterValue)
+						.onChange(async (newValue) => {
+							if (hasTag() || hasPattern()) {
+								this.display();
+								return new Notice(`You can set only one of: tag, title, or frontmatter.`);
+							}
+							if (!this.plugin.settings.use_regex_to_check_for_frontmatter) {
+								this.plugin.settings.folder_tag_pattern[index].frontmatterValue = newValue.trim();
+							} else {
+								this.plugin.settings.folder_tag_pattern[index].frontmatterValue = newValue;
+							}
+							await this.plugin.saveSettings();
+						});
+				})
+
 				.addExtraButton((cb) => {
 					cb.setIcon('up-chevron-glyph')
 						.setTooltip('Move up')
